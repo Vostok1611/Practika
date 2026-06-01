@@ -14,6 +14,8 @@ type StudentData struct {
 	University string `json:"university"`
 	Course     string `json:"course"`
 	Direction  string `json:"direction"`
+	Email      string `json:"email"`
+	Phone      string `json:"phone"`
 }
 
 type Slot struct {
@@ -78,16 +80,23 @@ func InitDB() *sql.DB {
 		log.Fatal("Ошибка создания таблицы обратной связи:", err)
 	}
 
+	err = CreateTasksTable(db)
+	if err != nil {
+		log.Fatal("Ошибка создания таблиц заданий:", err)
+	}
+
 	log.Println("База данных готова")
 	return db
 }
 
-func SaveStudent(db *sql.DB, telegramID int64, fullName, university, course, direction string) error {
+func SaveStudent(db *sql.DB, telegramID int64, fullName, university, course, direction, email, phone string) error {
 	data := StudentData{
 		FullName:   fullName,
 		University: university,
 		Course:     course,
 		Direction:  direction,
+		Email:      email,
+		Phone:      phone,
 	}
 
 	jsonData, err := json.Marshal(data)
@@ -105,30 +114,52 @@ func SaveStudent(db *sql.DB, telegramID int64, fullName, university, course, dir
 	return err
 }
 
-func GetStudent(db *sql.DB, telegramID int64) (fullName, university, course, direction string, err error) {
+func GetStudent(db *sql.DB, telegramID int64) (fullName, university, course, direction, email, phone string, err error) {
 	query := `SELECT encrypted_data FROM students WHERE telegram_id = ? ORDER BY id DESC LIMIT 1`
 	var encryptedData string
 
 	err = db.QueryRow(query, telegramID).Scan(&encryptedData)
 	if err == sql.ErrNoRows {
-		return "", "", "", "", nil
+		return "", "", "", "", "", "", nil
 	}
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", "", err
 	}
 
 	decryptedData, err := Decrypt(encryptedData)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", "", err
 	}
 
 	var data StudentData
 	err = json.Unmarshal([]byte(decryptedData), &data)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", "", err
 	}
 
-	return data.FullName, data.University, data.Course, data.Direction, nil
+	return data.FullName, data.University, data.Course, data.Direction, data.Email, data.Phone, nil
+}
+
+func GetStudentByID(db *sql.DB, studentID int) (fullName string, telegramID int64, err error) {
+	var encryptedData string
+	query := `SELECT telegram_id, encrypted_data FROM students WHERE id = ?`
+	err = db.QueryRow(query, studentID).Scan(&telegramID, &encryptedData)
+	if err != nil {
+		return "", 0, err
+	}
+
+	decryptedData, err := Decrypt(encryptedData)
+	if err != nil {
+		return "", 0, err
+	}
+
+	var data StudentData
+	err = json.Unmarshal([]byte(decryptedData), &data)
+	if err != nil {
+		return "", 0, err
+	}
+
+	return data.FullName, telegramID, nil
 }
 
 func UpdateStudentStatus(db *sql.DB, telegramID int64, status string) error {

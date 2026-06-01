@@ -18,6 +18,11 @@ type GroupMember struct {
 	StudentID int64
 }
 
+type GroupMemberInfo struct {
+	TelegramID int64
+	FullName   string
+}
+
 func CreateGroupsTable(db *sql.DB) error {
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS groups (
@@ -219,6 +224,43 @@ func GetStudentGroup(db *sql.DB, telegramID int64) (*Group, []int64, error) {
 	}
 
 	return &group, members, nil
+}
+
+func GetGroupMembersWithNames(db *sql.DB, groupID int) ([]GroupMemberInfo, error) {
+	rows, err := db.Query(`
+        SELECT gm.student_id, s.encrypted_data 
+        FROM group_members gm
+        JOIN students s ON gm.student_id = s.telegram_id
+        WHERE gm.group_id = ?
+    `, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var members []GroupMemberInfo
+	for rows.Next() {
+		var studentID int64
+		var encryptedData string
+		err := rows.Scan(&studentID, &encryptedData)
+		if err != nil {
+			continue
+		}
+
+		decrypted, err := Decrypt(encryptedData)
+		if err != nil {
+			continue
+		}
+
+		var data StudentData
+		json.Unmarshal([]byte(decrypted), &data)
+
+		members = append(members, GroupMemberInfo{
+			TelegramID: studentID,
+			FullName:   data.FullName,
+		})
+	}
+	return members, nil
 }
 
 func GetAllGroups(db *sql.DB) ([]Group, error) {
