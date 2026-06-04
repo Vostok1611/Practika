@@ -604,7 +604,6 @@ func main() {
 }
 
 func saveStudentWithBasin(db *sql.DB, userID int64, chatID int64, bot *tgbotapi.BotAPI, fullName, university, course, direction, email, phone, desiredDates string, slot *internal.Slot, wantBasin bool) error {
-	// Сохраняем студента с email и phone
 	err := internal.SaveStudent(db, userID, fullName, university, course, direction, email, phone)
 	if err != nil {
 		return err
@@ -625,31 +624,56 @@ func saveStudentWithBasin(db *sql.DB, userID int64, chatID int64, bot *tgbotapi.
 		}
 	}
 
-	startDateObj, _ := time.Parse("2006-01-02", slot.StartDate)
+	// Исправление даты напоминания
+	startDateObj, err := time.Parse("2006-01-02", slot.StartDate)
+	if err != nil {
+		// Если не парсится, пробуем ISO формат
+		startDateObj, _ = time.Parse(time.RFC3339, slot.StartDate)
+	}
 	reminderDate := startDateObj.AddDate(0, 0, -3)
 
 	basinText := ""
 	if wantBasin {
-		basinText = "\n\nВЫ УЧАСТУЕТЕ В УСИЛЕННОМ ТРЕКЕ: ПРАКТИКА + БАССЕЙН"
+		basinText = "\n\n🏊 ВЫ УЧАСТВУЕТЕ В УСИЛЕННОМ ТРЕКЕ: ПРАКТИКА + БАССЕЙН"
 	}
 
-	response := "ЗАЯВКА ПРИНЯТА\n\n"
-	response += "Ваши данные:\n"
-	response += "ФИО: " + fullName + "\n"
-	response += "Вуз: " + university + "\n"
-	response += "Курс: " + course + "\n"
-	response += "Направление: " + direction + "\n"
-	response += "Email: " + email + "\n"
-	response += "Телефон: " + phone + "\n"
-	response += "Желаемые даты: " + desiredDates + "\n\n"
-	response += "НАЗНАЧЕНА ДАТА ПРАКТИКИ: " + slot.StartDate + " - " + slot.EndDate + "\n\n"
-	response += "Адрес: г. Уфа, ул. Заки Валиди, 32/2б\n"
-	response += "Ссылка на регистрацию: https://21-school.ru/\n\n"
-	response += "Напоминание придёт " + reminderDate.Format("02.01.2006") + basinText + "\n\n"
-	response += "Ожидайте формирования групп. Уведомления будут приходить в этот чат."
+	response := "✅ ЗАЯВКА ПРИНЯТА\n\n"
+	response += "📋 Ваши данные:\n"
+	response += "👤 ФИО: " + fullName + "\n"
+	response += "🎓 Вуз: " + university + "\n"
+	response += "📚 Курс: " + course + "\n"
+	response += "💼 Направление: " + direction + "\n"
+	response += "📧 Email: " + email + "\n"
+	response += "📱 Телефон: " + phone + "\n"
+	response += "📅 Желаемые даты: " + desiredDates + "\n\n"
+	response += "🎯 НАЗНАЧЕНА ДАТА ПРАКТИКИ:\n"
+	response += "📆 " + formatDate(slot.StartDate) + " - " + formatDate(slot.EndDate) + "\n\n"
+	response += "📍 Адрес: г. Уфа, ул. Заки Валиди, 32/2б\n"
+	response += "🔗 Ссылка на регистрацию: https://21-school.ru/\n\n"
+	response += "⏰ Напоминание придёт " + reminderDate.Format("02.01.2006") + basinText + "\n\n"
+	response += "👥 Ожидайте формирования групп. Уведомления будут приходить в этот чат."
 
 	msg := tgbotapi.NewMessage(chatID, response)
 	bot.Send(msg)
 
 	return nil
+}
+
+// Вспомогательная функция для форматирования дат в боте
+func formatDate(dateStr string) string {
+	if dateStr == "" {
+		return ""
+	}
+	formats := []string{
+		"2006-01-02T15:04:05Z",
+		"2006-01-02T15:04:05.000Z",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, f := range formats {
+		if t, err := time.Parse(f, dateStr); err == nil {
+			return t.Format("02.01.2006")
+		}
+	}
+	return dateStr
 }
