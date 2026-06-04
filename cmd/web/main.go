@@ -238,7 +238,8 @@ func dashboardHandler(w http.ResponseWriter, r *http.Request) {
 func exportHandler(w http.ResponseWriter, r *http.Request) {
 	rows, err := db.Query(`
 		SELECT s.id, s.telegram_id, s.encrypted_data, s.status, s.created_at,
-		       sd.start_date, sd.end_date
+		       COALESCE(sd.start_date, '') as start_date,
+		       COALESCE(sd.end_date, '') as end_date
 		FROM students s
 		LEFT JOIN student_dates sd ON s.id = sd.student_id
 		ORDER BY s.created_at DESC
@@ -251,6 +252,7 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 
 	f := excelize.NewFile()
 	sheet := "Студенты"
+	f.SetSheetName("Sheet1", sheet)
 
 	// Заголовки
 	headers := []string{"ID", "Telegram ID", "ФИО", "Вуз", "Курс", "Направление", "Email", "Телефон", "Дата начала", "Дата окончания", "Статус", "Бассейн", "Дата подачи"}
@@ -271,14 +273,26 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var id int
 		var telegramID int64
-		var encryptedData, status, createdAt string
-		var startDate, endDate sql.NullString
+		var encryptedData, status, createdAt, startDate, endDate string
 
-		rows.Scan(&id, &telegramID, &encryptedData, &status, &createdAt, &startDate, &endDate)
+		err := rows.Scan(&id, &telegramID, &encryptedData, &status, &createdAt, &startDate, &endDate)
+		if err != nil {
+			log.Printf("Ошибка сканирования строки %d: %v", row, err)
+			continue
+		}
 
-		decrypted, _ := internal.Decrypt(encryptedData)
+		decrypted, err := internal.Decrypt(encryptedData)
+		if err != nil {
+			log.Printf("Ошибка расшифровки: %v", err)
+			continue
+		}
+
 		var data internal.StudentData
-		json.Unmarshal([]byte(decrypted), &data)
+		err = json.Unmarshal([]byte(decrypted), &data)
+		if err != nil {
+			log.Printf("Ошибка парсинга JSON: %v", err)
+			continue
+		}
 
 		basinFlag := "Нет"
 		var basin int
@@ -295,8 +309,8 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 		f.SetCellValue(sheet, fmt.Sprintf("F%d", row), data.Direction)
 		f.SetCellValue(sheet, fmt.Sprintf("G%d", row), data.Email)
 		f.SetCellValue(sheet, fmt.Sprintf("H%d", row), data.Phone)
-		f.SetCellValue(sheet, fmt.Sprintf("I%d", row), formatDate(startDate.String))
-		f.SetCellValue(sheet, fmt.Sprintf("J%d", row), formatDate(endDate.String))
+		f.SetCellValue(sheet, fmt.Sprintf("I%d", row), formatDate(startDate))
+		f.SetCellValue(sheet, fmt.Sprintf("J%d", row), formatDate(endDate))
 		f.SetCellValue(sheet, fmt.Sprintf("K%d", row), status)
 		f.SetCellValue(sheet, fmt.Sprintf("L%d", row), basinFlag)
 		f.SetCellValue(sheet, fmt.Sprintf("M%d", row), formatDate(createdAt))
@@ -312,7 +326,9 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	w.Header().Set("Content-Disposition", "attachment; filename=students.xlsx")
 
-	f.Write(w)
+	if err := f.Write(w); err != nil {
+		log.Printf("Ошибка записи Excel: %v", err)
+	}
 }
 
 func groupsHandler(w http.ResponseWriter, r *http.Request) {
@@ -403,6 +419,24 @@ func feedbackHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Подготовка данных для шаблона
+	type RatingData struct {
+		Rating int
+		Count  int
+		Width  int
+	}
+
+	var ratings []RatingData
+	total := stats["total"].(int)
+	for i := 5; i >= 1; i-- {
+		count := stats["rating_counts"].(map[int]int)[i]
+		width := 0
+		if total > 0 {
+			width = (count * 100) / total
+		}
+		ratings = append(ratings, RatingData{i, count, width})
+	}
+
 	tmpl := `<!DOCTYPE html>
 <html>
 <head>
@@ -435,14 +469,14 @@ func feedbackHandler(w http.ResponseWriter, r *http.Request) {
         
         <div class="stats">
             <h3>📊 Статистика</h3>
-            <p>Всего отзывов: <strong>{{.Stats.total}}</strong></p>
-            <p>Средняя оценка: <strong>{{printf "%.2f" .Stats.avg_rating}}</strong> ⭐</p>
+            <p>Всего отзывов: <strong>{{.Total}}</strong></p>
+            <p>Средняя оценка: <strong>{{.AvgRating}}</strong> ⭐</p>
             <h4>Распределение оценок:</h4>
-            {{range $rating, $count := .Stats.rating_counts}}
+            {{range .Ratings}}
             <div>
-                <span>{{$rating}} ⭐: {{$count}} отзывов</span>
+                <span>{{.Rating}} ⭐: {{.Count}} отзывов</span>
                 <div class="rating-bar">
-                    <div class="rating-fill rating-{{$rating}}" style="width: {{if gt $.Stats.total 0}}{{printf "%.0f" (div (mul $count 100) $.Stats.total)}}{{else}}0{{end}}%"></div>
+                    <div class="rating-fill rating-{{.Rating}}" style="width: {{.Width}}%"></div>
                 </div>
             </div>
             {{end}}
@@ -463,9 +497,9 @@ func feedbackHandler(w http.ResponseWriter, r *http.Request) {
                 {{range .Feedbacks}}
                 <tr>
                     <td>{{.ID}}</td>
-                    <td>{{if .GroupName}}{{.GroupName}}{{else}}<span style="color:#999;">Не указана</span>{{end}}</td>
+                    <td>{{if .GroupName}}{{.GroupName}}{{else}}<<span style="color:#999;">Не указана</span>{{end}}</td>
                     <td>{{.Rating}} ⭐</td>
-                    <td>{{if .Comment}}{{.Comment}}{{else}}<span style="color:#999;">Без комментария</span>{{end}}</td>
+                    <td>{{if .Comment}}{{.Comment}}{{else}}<<span style="color:#999;">Без комментария</span>{{end}}</td>
                     <td>{{.CreatedAt}}</td>
                 </tr>
                 {{end}}
@@ -479,8 +513,15 @@ func feedbackHandler(w http.ResponseWriter, r *http.Request) {
 
 	data := struct {
 		Feedbacks []internal.Feedback
-		Stats     map[string]interface{}
-	}{feedbacks, stats}
+		Total     int
+		AvgRating float64
+		Ratings   []RatingData
+	}{
+		Feedbacks: feedbacks,
+		Total:     stats["total"].(int),
+		AvgRating: stats["avg_rating"].(float64),
+		Ratings:   ratings,
+	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	t.Execute(w, data)

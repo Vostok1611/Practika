@@ -143,11 +143,12 @@ func main() {
 
 		if text == "/feedback" {
 			var practiceEndDate string
+			// Используем date('now') для сравнения с SQLite DATE
 			err := db.QueryRow(`
-                SELECT end_date FROM student_dates 
-                WHERE telegram_id = ? AND end_date < date('now')
-                ORDER BY id DESC LIMIT 1
-            `, userID).Scan(&practiceEndDate)
+        SELECT end_date FROM student_dates 
+        WHERE telegram_id = ? AND date(end_date) < date('now')
+        ORDER BY id DESC LIMIT 1
+    `, userID).Scan(&practiceEndDate)
 
 			if err != nil {
 				msg := tgbotapi.NewMessage(chatID, "Вы ещё не завершили практику или у вас нет активной практики. Обратная связь доступна только после окончания практики.")
